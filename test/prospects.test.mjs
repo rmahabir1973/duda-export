@@ -417,3 +417,10 @@ test('progress: the export percentage comes through, one overall figure covers t
 	assert.match(m.text, /grace-united-church\.churchwebglobal\.com/); assert.match(m.text, /another email when the preview is ready/);
 	assert.ok(v.overallPct >= 50, String(v.overallPct));
 });
+
+test('cwadmin password: one per site by default, the shared one when WP_ADMIN_PASSWORD is set', () => {
+	const r = rig(), pw = (slug) => r.p.ctxFor().adminPassword({ slug });
+	assert.notEqual(pw('grace'), pw('trinity')); assert.match(pw('grace'), /^.{20}aA1!$/);
+	const s = rig(); s.p.ctxFor().c.cfg.wpAdminPassword = 'Shared-Pass-1!';
+	assert.equal(s.p.ctxFor().adminPassword({ slug: 'grace' }), 'Shared-Pass-1!'); assert.equal(s.p.ctxFor().adminPassword({ slug: 'trinity' }), 'Shared-Pass-1!');
+});

@@ -75,7 +75,7 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 			return exp > now() ? id : null;
 		} catch { return null; }
 	};
-	const adminPw = (ch) => crypto.createHmac('sha256', key).update('wp-admin|' + ch.slug).digest('base64url').slice(0, 20) + 'aA1!';
+	const adminPw = (ch) => clients.cfg?.wpAdminPassword || crypto.createHmac('sha256', key).update('wp-admin|' + ch.slug).digest('base64url').slice(0, 20) + 'aA1!';
 	const ctxFor = () => ({ c: clients, configured: configured(clients.cfg), memo: {}, facts: null, secret: null, adminPassword: adminPw });
 	const mailTo = (ch) => [...new Set([/@/.test(ch.createdBy || '') ? ch.createdBy : '', ...(alertTo || [])].filter(Boolean))];
 	const tell = async (ch, subject, text, alert = false) => { if (!notify) return; try { await notify({ to: alert ? [...new Set(alertTo || [])] : mailTo(ch), subject, text }); } catch (e) { log('prospects: could not send a notice:', e.message); } };
