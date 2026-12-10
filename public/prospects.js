@@ -81,20 +81,23 @@ function detail(c) {
 	const blocked = cur.state === 'blocked' ? `<div class="hint">Until then you can do the last step by hand: <a href="/api/prospects/${c.id}/package">download the ZIP</a>, open <a href="${esc(c.previewUrl)}/wp-admin" target="_blank" rel="noopener">the site</a>, then Site Assistant → Import.</div>` : '';
 	const adm = adminShown[c.id] ? `<div class="hint">Admin login: <code>${esc(adminShown[c.id].login)}</code> / <code>${esc(adminShown[c.id].password)}</code></div>` : '';
 	const docs = c.docs.length ? `<ul class="pr-docs">${c.docs.map((d) => `<li class="${d.readable ? '' : 'bad'}">${esc(d.name)} <small>${esc(d.note || '')}</small></li>`).join('')}</ul>` : '';
+	const fresh = c.source === 'new' ? `<div class="hint"><b>New website:</b> ${esc(c.pages.join(', '))}. Design: ${c.design ? `<b>${esc(c.design.name)}</b>${c.design.primary || c.design.accent ? ` (${[c.design.primary, c.design.accent].filter(Boolean).map(esc).join(' / ')})` : ''}` : 'the AI chooses'}.${c.likes?.length ? ` Style references: ${c.likes.map(esc).join(', ')}.` : ''}</div>
+		${c.assets?.length ? `<div class="hint">Images: ${c.assets.map((a) => `<span class="w-img">${esc(a.name)} <small>(${esc(a.roleLabel)})</small></span>`).join(', ')}</div>` : '<div class="hint">No logo or photos were supplied.</div>'}
+		${c.missing?.length ? `<div class="hint"><b>Needs the client's answer</b> (shown on the site as "to be confirmed"):</div><ul class="pr-missing">${c.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}` : '';
 	return `${custOpen === c.id ? custFormHtml(c) : ''}<ol class="stages">${c.stages.map(stageHtml).join('')}</ol>
 		<div class="status ${cur.state}"><span>${esc(c.headline)}</span></div>${bar}${mail}${q}${blocked}
 		<div class="pr-det">
 			<div class="hint">Staff login on the preview: <code>churchweb</code> with the standard staff password. ${me?.user?.role === 'admin' && c.previewUrl ? `<a href="#" data-adm="${c.id}">Show admin login</a>` : ''}</div>${adm}
 			${costDetail(c)}
-			${c.tidy && c.tidy.state !== 'done' ? `<div class="hint">Hostinger plugins: ${esc(c.tidy.message)}</div>` : ''}${c.notes ? `<div class="hint"><b>Notes:</b> ${esc(c.notes)}</div>` : ''}${docs}
-			<div class="hint">${c.exported ? `Export: ${c.exported.pages ?? '?'} pages, ${c.exported.images ?? '?'} images. ` : ''}${c.zipReady ? `<a href="/api/prospects/${c.id}/package">Download the ZIP</a>` : ''}</div>
+			${fresh}${c.tidy && c.tidy.state !== 'done' ? `<div class="hint">Hostinger plugins: ${esc(c.tidy.message)}</div>` : ''}${c.notes ? `<div class="hint"><b>Notes:</b> ${esc(c.notes)}</div>` : ''}${docs}
+			<div class="hint">${c.exported ? `${c.source === 'new' ? 'Package' : 'Export'}: ${c.exported.pages ?? '?'} pages, ${c.exported.images ?? '?'} images. ` : ''}${c.zipReady ? `<a href="/api/prospects/${c.id}/package">Download the ZIP</a>` : ''}</div>
 		</div>`;
 }
 function row(c) {
 	const open = isOpen(c);
 	return `<tr class="${c.runState}${open ? ' open' : ''}" data-id="${c.id}">
-		<td class="c-name"><b>${esc(c.name)}</b><small>${esc(c.domain)}${c.platform ? ' · ' + esc(c.platform) : ''}</small>${c.contactEmail ? `<small>${esc(c.contactEmail)}</small>` : ''}${c.warning ? `<small class="bad">${esc(c.warning)}</small>` : ''}</td>
-		<td><span class="pill">${c.mode === 'full' ? 'FULL SITE' : 'PREVIEW'}</span></td>
+		<td class="c-name"><b>${esc(c.name)}</b><small>${c.source === 'new' ? 'New website' + (c.type && c.type !== 'church' ? ' · ' + esc(c.type === 'org' ? 'ministry / non-profit' : 'business') : '') : esc(c.domain) + (c.platform ? ' · ' + esc(c.platform) : '')}</small>${c.contactEmail ? `<small>${esc(c.contactEmail)}</small>` : ''}${c.warning ? `<small class="bad">${esc(c.warning)}</small>` : ''}</td>
+		<td><span class="pill">${c.source === 'new' ? 'NEW SITE' : c.mode === 'full' ? 'FULL SITE' : 'PREVIEW'}</span></td>
 		<td class="c-status">${statusCell(c)}</td>
 		<td class="c-days">${daysCell(c)}</td>
 		<td class="c-cost">${costCell(c)}</td>
@@ -111,7 +114,7 @@ function summary(list) {
 function render() {
 	if (typing) return;
 	const mine = rows.filter((r) => !r.legacy && !r.customer);
-	const f = $('fFind')?.value.trim().toLowerCase() || '', shown = f ? mine.filter((c) => `${c.name} ${c.domain} ${c.contactEmail}`.toLowerCase().includes(f)) : mine;
+	const f = $('fFind')?.value.trim().toLowerCase() || '', shown = f ? mine.filter((c) => `${c.name} ${c.domain} ${c.contactEmail} ${c.source === 'new' ? 'new website' : ''}`.toLowerCase().includes(f)) : mine;
 	$('sum').innerHTML = mine.length ? summary(mine) : '';
 	$('dash').hidden = !mine.length;
 	$('rows').innerHTML = shown.map(row).join('') || `<tr><td colspan="7" class="hint">Nothing matches.</td></tr>`;
@@ -196,3 +199,68 @@ $('fFind').addEventListener('input', () => render());
 	if (p.get('url')) { $('nUrl').value = p.get('url'); if (p.get('name')) { $('nName').value = p.get('name'); nameTouched = true; } if (p.get('email')) $('nEmail').value = p.get('email'); $('newBox').open = true; if (!p.get('name')) detect(); else api('/api/prospects/detect?url=' + encodeURIComponent(p.get('url'))).then((d) => { $('nDetect').textContent = d.platform ? `Looks like a ${d.platform} site.` : ''; }).catch(() => {}); }
 	load();
 })();
+
+/* ---- a new website (no site to export): the brief, the design, the pictures */
+let cat = null, wDesign = '', wFam = '', photoFiles = [];
+const kindOf = () => document.querySelector('input[name=kind]:checked')?.value || 'export';
+function showKind() {
+	const fresh = kindOf() === 'new';
+	$('newForm').hidden = fresh; $('newSiteForm').hidden = !fresh;
+	if (fresh && !cat) loadCatalogue();
+}
+async function loadCatalogue() {
+	try { cat = await api('/api/prospects/catalogue'); } catch (e) { $('wErr').textContent = e.message; return; }
+	$('wType').innerHTML = Object.entries(cat.types).map(([k, t], i) => `<label class="pr-opt"><input type="radio" name="wtype" value="${k}" ${i === 0 ? 'checked' : ''}><span><b>${esc(t.label)}</b></span></label>`).join('');
+	$('wFam').innerHTML = `<button type="button" class="sm ${wFam ? '' : 'on'}" data-fam="">All 25</button>` + Object.entries(cat.families).map(([k, f]) => `<button type="button" class="sm" data-fam="${k}" title="${esc(f.bestFor)}">${esc(f.name)}</button>`).join('');
+	renderType(); renderDesigns();
+}
+const wType = () => document.querySelector('input[name=wtype]:checked')?.value || 'church';
+function renderType() {
+	const t = cat.types[wType()];
+	$('wNameLabel').textContent = t.name; $('wKindLabel').textContent = t.kind; $('wTimesLabel').textContent = t.times; $('wAboutLabel').textContent = t.about;
+	$('wPages').innerHTML = cat.pages.map((p) => `<label class="w-page ${p.always ? 'always' : ''}" title="${esc(p.desc)}"><input type="checkbox" name="wpage" value="${p.key}" ${p.always ? 'checked disabled' : p.on.includes(wType()) ? 'checked' : ''}> ${esc(p.title)}</label>`).join('');
+}
+function renderDesigns() {
+	const list = cat.designs.filter((d) => !wFam || d.family === wFam);
+	$('wDesigns').innerHTML = list.map((d) => `<button type="button" class="w-design ${wDesign === d.id ? 'on' : ''}" data-design="${d.id}" title="${esc(d.summary)}"><span class="w-sw" style="background:${d.bg}"><i style="background:${d.primary}"></i><i style="background:${d.accent}"></i></span><b>${esc(d.name)}</b><small>${esc(cat.families[d.family].name)}</small></button>`).join('');
+	for (const b of $('wFam').querySelectorAll('[data-fam]')) b.classList.toggle('on', b.dataset.fam === wFam);
+}
+function renderPhotoRoles() {
+	if (!cat) return;
+	$('wPhotoRoles').innerHTML = photoFiles.map((f, i) => `<div class="w-photo"><span>${esc(f.name)}</span><select data-role="${i}">${Object.entries(cat.roles).filter(([k]) => k !== 'logo').map(([k, v]) => `<option value="${k}" ${(f.role || 'other') === k ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select><input type="text" data-caption="${i}" maxlength="160" placeholder="What it shows (optional)" value="${esc(f.caption || '')}"></div>`).join('');
+}
+document.addEventListener('change', (e) => {
+	if (e.target.matches('input[name=kind]')) showKind();
+	if (e.target.matches('input[name=wtype]')) renderType();
+	if (e.target.matches('[data-role]')) photoFiles[Number(e.target.dataset.role)].role = e.target.value;
+	if (e.target === $('wPhotos')) { photoFiles = [...e.target.files].map((file, i) => ({ file, name: file.name, role: i === 0 ? 'hero' : 'other', caption: '' })); renderPhotoRoles(); }
+});
+document.addEventListener('input', (e) => { if (e.target.matches('[data-caption]')) photoFiles[Number(e.target.dataset.caption)].caption = e.target.value; });
+document.addEventListener('click', (e) => {
+	const f = e.target.closest('[data-fam]'); if (f) { wFam = f.dataset.fam; renderDesigns(); return; }
+	const d = e.target.closest('[data-design]'); if (d) { wDesign = wDesign === d.dataset.design ? '' : d.dataset.design; renderDesigns(); }
+});
+const upload = async (id, kind, file, extra = {}) => {
+	const r = await fetch(`/api/prospects/${id}/${kind}`, { method: 'POST', headers: { 'X-Requested-With': 'duda-export', 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), ...extra }, body: file });
+	if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(`${file.name}: ${j.error || 'could not upload'}`); }
+};
+$('newSiteForm').addEventListener('submit', async (e) => {
+	e.preventDefault(); $('wErr').textContent = ''; $('wGo').disabled = true;
+	try {
+		const body = {
+			type: wType(), name: $('wName').value, tagline: $('wTagline').value, kind: $('wKind').value, address: $('wAddress').value, city: $('wCity').value, phone: $('wPhone').value, email: $('wEmail').value, contactEmail: $('wContact').value || $('wEmail').value, tone: $('wTone').value,
+			times: $('wTimes').value, about: $('wAbout').value, extra: $('wExtra').value, pages: [...document.querySelectorAll('input[name=wpage]:checked')].map((x) => x.value), customPages: $('wCustom').value,
+			design: { id: wDesign, primary: $('wPrimary').value, accent: $('wAccent').value }, likes: $('wLikes').value, start: false,
+		};
+		const c = await api('/api/prospects/new', { method: 'POST', body: JSON.stringify(body) });
+		const errs = [];
+		const tryUp = async (fn) => { try { await fn(); } catch (x) { errs.push(x.message); } };
+		if ($('wLogo').files[0]) await tryUp(() => upload(c.id, 'assets', $('wLogo').files[0], { 'X-Role': 'logo' }));
+		for (const p of photoFiles) await tryUp(() => upload(c.id, 'assets', p.file, { 'X-Role': p.role || 'other', 'X-Caption': encodeURIComponent(p.caption || '') }));
+		for (const f of [...$('wDocs').files]) await tryUp(() => upload(c.id, 'docs', f));
+		if (errs.length) $('wErr').textContent = errs.join(' · ') + ' — the rest was kept and the build started.';
+		await api(`/api/prospects/${c.id}/run`, { method: 'POST', body: '{}' });
+		$('newSiteForm').reset(); photoFiles = []; wDesign = ''; renderPhotoRoles(); renderDesigns(); renderType(); $('newBox').open = false; openCards.add(c.id);
+	} catch (x) { $('wErr').textContent = x.message; }
+	$('wGo').disabled = false; await load();
+});

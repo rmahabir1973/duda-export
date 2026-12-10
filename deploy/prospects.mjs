@@ -11,6 +11,8 @@ import { configured, shq } from './clients.mjs';
 import { slugify, normDomain, SLUG_RE, DOMAIN_RE } from './store.mjs';
 import { extractDocument } from './docs.mjs';
 import { buildBrief } from './brief.mjs';
+import { cleanBrief, buildPackage, styleFromHtml, ROLES, PAGES, TYPES, MAX_LIKES } from './newsite.mjs';
+import { DESIGNS, FAMILIES, designById } from './designs.mjs';
 
 const DAY = 86400000;
 export const PREVIEW_DAYS = 30;
@@ -19,6 +21,9 @@ const MAX_ATTEMPTS = 3;
 const BUILD_SILENCE_MS = 25 * 60000; // the build stopped reporting
 const DOC_EXT = /\.(txt|md|csv|html?|rtf|pdf|docx?|odt|xlsx?)$/i;
 const MAX_DOC = 10 * 1048576;
+const IMG_EXT = /\.(jpe?g|png|gif|webp|svg)$/i;
+const MAX_IMG = 15 * 1048576, MAX_ASSETS = 24;
+export const isNew = (ch) => ch?.prospect?.source === 'new';
 const EXTEND_DAYS = 7;
 const POLL_AFTER_MS = 15000, POLL_EVERY_MS = 15000;
 // A preview lives on *.churchwebglobal.com, which already resolves through the wildcard record, so the portal never touches DNS for it. DNS comes back at go-live.
@@ -86,9 +91,28 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 	const note = (id, text, level = 'info') => store.log(id, 'prospects', text, level);
 
 	/* ------------------------------------------------------------ step 2: export */
+	/** A brand-new site has nothing to export: the package is built here from the brief, the documents and the images. */
+	async function stepPackage(ch) {
+		const p = ch.prospect;
+		setStep(ch.id, 'export', { state: 'working', message: 'Putting the brief, documents and images into a package…', pct: 20 });
+		const likes = [];
+		for (const u of p.brief.likes || []) {
+			try { const r = await Promise.race([clients.http.get(u), new Promise((res) => setTimeout(() => res(null), 15000).unref?.())]); likes.push({ url: u, style: styleFromHtml(r && r.status < 400 ? r.text : '') }); }
+			catch { likes.push({ url: u, style: styleFromHtml('') }); }
+		}
+		const assets = (p.assets || []).map((a) => ({ file: a.file, role: a.role, caption: a.caption || '', bytes: fs.readFileSync(path.join(dir(ch.id), 'assets', a.file)) }));
+		const out = buildPackage({ brief: p.brief, docs: p.docs || [], assets, likes, date: new Date(now()) });
+		fs.mkdirSync(dir(ch.id), { recursive: true });
+		fs.writeFileSync(path.join(dir(ch.id), 'export.zip'), out.zip);
+		store.update(ch.id, (c) => { c.prospect.exported = { pages: out.pages, images: out.images, zipMB: Math.round(out.zip.length / 104857.6) / 10, at: now() }; c.prospect.missing = out.missing; c.prospect.likesSeen = likes; });
+		setStep(ch.id, 'export', { state: 'done', message: `Packaged ${out.pages} page${out.pages === 1 ? '' : 's'} and ${out.images} image${out.images === 1 ? '' : 's'}.${out.missing.length ? ` ${out.missing.length} fact${out.missing.length === 1 ? '' : 's'} still to confirm.` : ''}`, pct: 100 });
+		note(ch.id, 'Package built from the brief');
+		return true;
+	}
 	async function stepExport(ch) {
 		const p = ch.prospect, run = ch.run;
 		if (run.steps.export.state === 'done') return false;
+		if (isNew(ch)) return stepPackage(ch);
 		if (!run.exportJobId) {
 			try {
 				const j = await exporter.enqueue({ domain: p.domain, label: ch.name, preview: p.mode !== 'full', mode: 'auto' }, 'prospects');
@@ -140,7 +164,7 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 				store.update(ch.id, (c) => { const st = (c.stages.preview ||= {}); (st.manual ||= {}).oxygen = true; st.results = { ...results, oxygen: { state: 'ok', detail: lic.detail } }; st.at = now(); st.done = needed(engine, stage, c).every((q) => engine.isSatisfied(st.results[q.id]?.state)); c.prospect.siteReadyAt = now(); c.prospect.expiresAt = now() + PREVIEW_DAYS * DAY; });
 				setStep(ch.id, 'site', { state: 'done', message: `The preview site is ready at ${previewHost(cur)}.`, pct: 100 });
 				note(ch.id, 'Preview site created');
-				await tell(cur, `Staging site created: ${cur.name}`, `The export of ${cur.prospect.domain} is finished and the staging WordPress site exists at:\nhttps://${previewHost(cur)}\n\nThe AI is now building the pages. You will get another email when the preview is ready to look at.\n\n${baseUrl}/prospects`);
+				await tell(cur, `Staging site created: ${cur.name}`, `${isNew(cur) ? 'The package for the new website is ready' : `The export of ${cur.prospect.domain} is finished`} and the staging WordPress site exists at:\nhttps://${previewHost(cur)}\n\nThe AI is now building the pages. You will get another email when the preview is ready to look at.\n\n${baseUrl}/prospects`);
 				return true;
 			}
 			saveResults();
@@ -244,7 +268,8 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		return { total: Math.round(rows.reduce((a, x) => a + x.usd, 0) * 100) / 100, last30: Math.round(rows.filter((x) => x.at >= since).reduce((a, x) => a + x.usd, 0) * 100) / 100, preview: stat(by('preview')), full: stat(by('full')) };
 	}
 
-	const briefFor = (ch) => buildBrief({ name: ch.name, domain: ch.prospect.domain, platform: ch.prospect.platform, mode: ch.prospect.mode, notes: ch.prospect.notes, docs: ch.prospect.docs, existing: !!ch.prospect.switchedAt });
+	const designOf = (ch) => { const d = ch.prospect.brief?.design || {}, lib = d.id ? designById(d.id) : null; return lib ? { id: lib.id, name: lib.name, family: lib.family, primary: d.primary || '', accent: d.accent || '' } : null; };
+	const briefFor = (ch) => buildBrief({ name: ch.name, domain: ch.prospect.domain, platform: ch.prospect.platform, mode: ch.prospect.mode, notes: ch.prospect.notes, docs: ch.prospect.docs, existing: !!ch.prospect.switchedAt, source: ch.prospect.source || 'export', design: designOf(ch), missing: ch.prospect.missing || [] });
 	async function stepBuild(ch) {
 		const run = ch.run, b = run.steps.build;
 		if (b.state === 'done' || b.state === 'needs_input') return false;
@@ -384,9 +409,8 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		let ours = false; try { const ip = clients.cfg?.hostingerIp; ours = !!ip && (await clients.dns.a(domain)).includes(ip); } catch { /* unknown: no warning */ }
 		return { domain, name: nameFromTitle(titleOf(html), domain), platform: platformFromHtml(html), ours };
 	}
-	async function create({ url, name, contactEmail, mode, notes }, by = '') {
-		const d = await detect(url);
-		const typed = String(name || '').trim(), nm = (typed && !/^(https?:|www\.)|\.[a-z]{2,}\/?$/i.test(typed)) ? typed : d.name; // a pasted address isn't a church name
+	/** A short name for the preview address that no record and no site on Hostinger already uses. */
+	async function pickSlug(nm) {
 		let slug = slugify(nm).slice(0, 30).replace(/-+$/g, ''), n = 1;
 		const base = slug;
 		while (!SLUG_RE.test(slug) || store.get(slug)) { n++; slug = (base.slice(0, 27) + '-' + n).replace(/-+/g, '-'); if (n > 50) throw new Error('Could not make a short name for this church.'); }
@@ -394,12 +418,49 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		if (clients.hostinger?.available?.()) {
 			try { const taken = new Set((await clients.hostinger.websites()).map((w) => String(w.domain || '').toLowerCase())); while (taken.has(`${slug}.${clients.cfg.previewDomain}`.toLowerCase())) { n++; slug = (base.slice(0, 27) + '-' + n).replace(/-+/g, '-'); if (n > 50) throw new Error('Could not make a short name for this church.'); } } catch (e) { if (/short name/.test(e.message)) throw e; /* can't check: the build step checks again before it touches anything */ }
 		}
-		const email = String(contactEmail || '').trim();
-		if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('That email address does not look right.');
+		return slug;
+	}
+	const cleanEmail = (contactEmail) => { const email = String(contactEmail || '').trim(); if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Error('That email address does not look right.'); return email; };
+	async function create({ url, name, contactEmail, mode, notes }, by = '') {
+		const d = await detect(url);
+		const typed = String(name || '').trim(), nm = (typed && !/^(https?:|www\.)|\.[a-z]{2,}\/?$/i.test(typed)) ? typed : d.name; // a pasted address isn't a church name
+		const slug = await pickSlug(nm), email = cleanEmail(contactEmail);
 		const c = store.create({ name: nm, slug, domain: d.domain, plan: 'website', kind: 'new', contactEmail: email, notes: '' }, by);
-		store.update(c.id, (x) => { x.prospect = { url: String(url).trim(), domain: d.domain, mode: mode === 'full' ? 'full' : 'preview', platform: d.platform, existingOurs: !!d.ours, notes: String(notes || '').slice(0, 2000), docs: [], createdAt: now() }; x.run = blankRun(); });
+		store.update(c.id, (x) => { x.prospect = { source: 'export', url: String(url).trim(), domain: d.domain, mode: mode === 'full' ? 'full' : 'preview', platform: d.platform, existingOurs: !!d.ours, notes: String(notes || '').slice(0, 2000), docs: [], createdAt: now() }; x.run = blankRun(); });
 		return store.get(c.id);
 	}
+	/** A brand-new website: no address to look at, just a brief. The package is built at the Export step from the brief, the documents and the images. */
+	async function createNew(input = {}, by = '') {
+		const brief = cleanBrief(input), email = cleanEmail(input.contactEmail ?? brief.email);
+		const slug = await pickSlug(brief.name);
+		const c = store.create({ name: brief.name, slug, domain: '', plan: 'website', kind: 'new', contactEmail: email, notes: '' }, by);
+		store.update(c.id, (x) => { x.prospect = { source: 'new', url: '', domain: '', mode: 'preview', platform: '', existingOurs: false, notes: String(input.notes || '').slice(0, 2000), docs: [], assets: [], brief, createdAt: now() }; x.run = blankRun(); });
+		return store.get(c.id);
+	}
+	/** A logo or photo for a new site. Kept on disk under the prospect; the role says what the picture shows so the build can place it. */
+	function addAsset(id, filename, role, caption, buf) {
+		const ch = store.get(id); if (!ch?.prospect) throw new Error('Not a prospect.');
+		if (!isNew(ch)) throw new Error('Images can only be added to a new website; an existing site brings its own.');
+		if (ch.run?.steps.export.state === 'done') throw new Error('The package is already built. Delete the prospect and add it again to change the images.');
+		const name = path.basename(String(filename || '')).replace(/[^\w.\- ()]/g, '_').replace(/\s+/g, '-').slice(0, 80);
+		if (!IMG_EXT.test(name)) throw new Error('Use a JPG, PNG, GIF, WebP or SVG image.');
+		if (!buf?.length) throw new Error('That file is empty.');
+		if (buf.length > MAX_IMG) throw new Error('That image is over 15 MB.');
+		if ((ch.prospect.assets || []).length >= MAX_ASSETS) throw new Error(`That is enough images for one site (${MAX_ASSETS}).`);
+		const r = ROLES[role] ? role : 'other';
+		fs.mkdirSync(path.join(dir(id), 'assets'), { recursive: true });
+		const n = (ch.prospect.assets || []).reduce((m, d) => Math.max(m, d.n), 0) + 1, file = `${r}-${String(n).padStart(2, '0')}-${name}`;
+		fs.writeFileSync(path.join(dir(id), 'assets', file), buf);
+		store.update(id, (c) => { (c.prospect.assets ||= []).push({ n, name, role: r, caption: clip(caption, 160), size: buf.length, file }); });
+		return store.get(id);
+	}
+	function removeAsset(id, n) {
+		const ch = store.get(id), a = ch?.prospect?.assets?.find((x) => x.n === Number(n)); if (!a) throw new Error('Not found.');
+		try { fs.rmSync(path.join(dir(id), 'assets', a.file), { force: true }); } catch { /* ignore */ }
+		store.update(id, (c) => { c.prospect.assets = c.prospect.assets.filter((x) => x.n !== a.n); });
+	}
+	/** What the Add form needs to offer a new site: the design library, the page list and the picture roles. */
+	const catalogue = () => ({ families: FAMILIES, designs: DESIGNS, pages: PAGES.map((p) => ({ key: p.key, title: p.title, desc: p.desc, on: p.on, always: !!p.always })), roles: ROLES, types: TYPES, maxLikes: MAX_LIKES });
 	async function addDoc(id, filename, buf) {
 		const ch = store.get(id); if (!ch?.prospect) throw new Error('Not a prospect.');
 		const name = path.basename(String(filename || '')).replace(/[^\w.\- ()]/g, '_').slice(0, 100);
@@ -424,10 +485,11 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 	const STAGE_DEFS = [['add', 'Add church'], ['export', 'Export'], ['site', 'Create site'], ['build', 'Build site'], ['ready', 'Ready']];
 	function view(ch) {
 		if (!ch.prospect) return { id: ch.id, name: ch.name, domain: ch.domain, legacy: true, created: ch.created };
-		const run = ch.run || blankRun(), s = run.steps, p = ch.prospect;
+		const run = ch.run || blankRun(), s = run.steps, p = ch.prospect, fresh = isNew(ch), design = fresh ? designOf(ch) : null;
 		const left = p.expiresAt ? Math.ceil((p.expiresAt - now()) / DAY) : null;
 		const stages = STAGE_DEFS.map(([k, title]) => {
-			if (k === 'add') return { key: k, title, state: 'done', message: p.mode === 'full' ? 'Full site' : 'Preview (5 key pages)' };
+			if (k === 'add') return { key: k, title, state: 'done', message: fresh ? 'New website from a brief' : p.mode === 'full' ? 'Full site' : 'Preview (5 key pages)' };
+			if (k === 'export' && fresh) return { key: k, title: 'Package', ...s[k] };
 			if (k === 'ready') return { key: k, title, state: s.build.state === 'done' ? 'done' : 'waiting', message: s.build.state === 'done' ? `Live at ${previewHost(ch)}` : '' };
 			return { key: k, title, ...s[k] };
 		});
@@ -445,7 +507,9 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 			zipReady: fs.existsSync(path.join(dir(ch.id), 'export.zip')),
 			question: s.build.state === 'needs_input' ? s.build.question : null,
 			notes: p.notes || '', url: p.url || '', siteReadyAt: p.siteReadyAt || null, switchedAt: p.switchedAt || null, slug: ch.slug,
-			canFull: p.mode !== 'full' && s.build.state === 'done' && run.state === 'done',
+			canFull: !fresh && p.mode !== 'full' && s.build.state === 'done' && run.state === 'done',
+			source: fresh ? 'new' : 'export', design, type: fresh ? p.brief.type : '', pages: fresh ? [...p.brief.pages.map((k) => PAGES.find((x) => x.key === k)?.title || k), ...p.brief.customPages] : [], missing: p.missing || [], likes: fresh ? p.brief.likes : [],
+			assets: (p.assets || []).map((a) => ({ n: a.n, name: a.name, role: a.role, roleLabel: ROLES[a.role] || a.role, caption: a.caption || '', size: a.size })),
 			canLogin: s.site.state === 'done',
 			warning: p.existingOurs ? 'This domain already points at our hosting, so it may be a live site. The preview is built separately and never touches it. Going live is blocked until you swap it by hand.' : p.platform === 'WordPress' ? 'This is a WordPress site. The preview is built separately and never touches it.' : '',
 			canDelete: !ch.stages?.golive?.done, customer: !!ch.customer,
@@ -561,7 +625,11 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		r.get('/', (req, res) => res.json(store.list().map(view)));
 		r.get('/costs', (req, res) => res.json(costSummary()));
 		r.get('/detect', wrap(async (req, res) => res.json(await detect(req.query.url))));
+		r.get('/catalogue', (req, res) => res.json(catalogue()));
 		r.post('/', wrap(async (req, res) => { const c = await create(req.body || {}, req.by); if (req.body?.start !== false) { start(c.id); tick(c.id); } res.status(201).json(view(store.get(c.id))); }));
+		r.post('/new', wrap(async (req, res) => { const c = await createNew(req.body || {}, req.by); if (req.body?.start === true) { start(c.id); tick(c.id); } res.status(201).json(view(store.get(c.id))); }));
+		r.post('/:id/assets', express.raw({ type: () => true, limit: MAX_IMG + 1024 }), wrap(async (req, res) => { if (!pick(req, res)) return; res.json(view(addAsset(req.params.id, decodeURIComponent(req.get('x-filename') || ''), String(req.get('x-role') || ''), decodeURIComponent(req.get('x-caption') || ''), req.body))); }));
+		r.delete('/:id/assets/:n', wrap(async (req, res) => { if (!pick(req, res)) return; removeAsset(req.params.id, req.params.n); res.json(view(store.get(req.params.id))); }));
 		r.get('/:id', (req, res) => { const c = pick(req, res); if (c) res.json(view(c)); });
 		r.post('/:id/run', wrap(async (req, res) => { if (!pick(req, res)) return; start(req.params.id); tick(req.params.id); res.json(view(store.get(req.params.id))); }));
 		r.post('/:id/answer', wrap(async (req, res) => { if (!pick(req, res)) return; answer(req.params.id, req.body?.questionId, req.body?.answer); res.json(view(store.get(req.params.id))); }));
@@ -606,5 +674,5 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 	};
 	const stopTimers = () => { for (const t of timers) { clearInterval(t); clearTimeout(t); } timers = []; };
 
-	return { costTotalRefresh, ctxFor, create, detect, start, tick, tickAll, costRefresh, costSummary, reportBuild, answer, cleanup, restartBuild, addDoc, removeDoc, keep, extend, licence, remove, switchToFull, adminLink, sweep, view, router, buildRouter, sign, verify, startTimers, stopTimers, briefFor };
+	return { costTotalRefresh, ctxFor, create, createNew, addAsset, removeAsset, catalogue, detect, start, tick, tickAll, costRefresh, costSummary, reportBuild, answer, cleanup, restartBuild, addDoc, removeDoc, keep, extend, licence, remove, switchToFull, adminLink, sweep, view, router, buildRouter, sign, verify, startTimers, stopTimers, briefFor };
 }

@@ -221,3 +221,14 @@ button[disabled]{opacity:.5;cursor:not-allowed}
 .filelist { list-style: none; padding: 0; margin: 0 0 12px; }
 .filelist li { display: flex; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; }
 .filelist li span:first-child { flex: 1; word-break: break-all; }
+/* new website form */
+.pr-kind { margin-bottom: 12px; } .w-set { border: 1px solid #e1e5ea; border-radius: 9px; padding: 10px 14px 14px; margin: 12px 0 0; } .w-set legend { font-weight: 700; padding: 0 6px; } .w-set legend .hint { font-weight: 400; margin-left: 6px; }
+.w-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; margin-bottom: 8px; } .w-page { font-weight: 400; margin: 0; display: flex; gap: 6px; align-items: center; } .w-page.always { color: var(--muted); }
+.w-fam { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; } .w-fam .sm.on, .w-design.on { border-color: var(--p); box-shadow: 0 0 0 2px var(--p) inset; background: #fbf6fc; color: var(--p); font-weight: 700; } .w-img small { display: inline; color: var(--muted); }
+.w-designs { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.w-design { border: 1px solid #cfd4da; border-radius: 9px; background: #fff; padding: 8px; text-align: left; cursor: pointer; font: inherit; display: block; } .w-design b { display: block; font-size: 13px; margin-top: 6px; } .w-design small { color: var(--muted); font-size: 11px; }
+.w-sw { display: flex; gap: 4px; height: 34px; border-radius: 6px; border: 1px solid #e1e5ea; padding: 5px; } .w-sw i { flex: 1; border-radius: 4px; display: block; }
+.w-photo { display: grid; grid-template-columns: 1.4fr 1fr 1.6fr; gap: 8px; align-items: center; margin-top: 6px; font-size: 13px; } .w-photo span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#newSiteForm textarea, #newSiteForm select { width: 100%; padding: 9px 11px; border: 1px solid #cfd4da; border-radius: 7px; font: inherit; }
+.pr-new form[hidden] { display: none; }
+.pr-missing { margin: 6px 0; padding-left: 18px; color: #8a5a00; } .pr-missing li { margin: 2px 0; }

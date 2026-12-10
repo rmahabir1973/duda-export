@@ -6,6 +6,10 @@
 <main>
   <details class="card pr-new" id="newBox" open>
     <summary><span class="pr-add">+ Add New Prospect</span> <span class="hint">Add a church website and the portal does the rest.</span></summary>
+    <div class="pr-mode pr-kind" role="radiogroup" aria-label="What kind of prospect">
+      <label class="pr-opt"><input type="radio" name="kind" value="export" checked><span><b>Existing website</b><small>They have a site. We export it and rebuild it.</small></span></label>
+      <label class="pr-opt"><input type="radio" name="kind" value="new"><span><b>New website</b><small>No site yet. We build it from a brief, their documents and photos.</small></span></label>
+    </div>
     <form id="newForm" autocomplete="off">
       <div class="pr-grid">
         <div><label for="nUrl">Church website address</label><input id="nUrl" type="text" placeholder="britanniaunited.ca" required><div class="hint" id="nDetect"></div></div>
@@ -24,6 +28,48 @@
       </details>
       <div class="btns"><button class="primary" type="submit" id="nGo">Export site</button></div>
       <p class="err" id="nErr"></p>
+    </form>
+    <form id="newSiteForm" autocomplete="off" hidden>
+      <p class="hint">Everything on the new site comes from what you enter here. Anything left blank shows on the site as "to be confirmed" rather than being made up.</p>
+      <div class="pr-mode" role="radiogroup" aria-label="What kind of organization" id="wType"></div>
+      <div class="pr-grid">
+        <div><label for="wName" id="wNameLabel">Church name</label><input id="wName" type="text" maxlength="120" required></div>
+        <div><label for="wTagline">Tagline (optional)</label><input id="wTagline" type="text" maxlength="160" placeholder="A warm welcome to everyone"></div>
+        <div><label for="wKind" id="wKindLabel">Denomination or tradition</label><input id="wKind" type="text" maxlength="160"></div>
+        <div><label for="wAddress">Address</label><input id="wAddress" type="text" maxlength="200" placeholder="12 Main Street"></div>
+        <div><label for="wCity">City, province</label><input id="wCity" type="text" maxlength="100" placeholder="Hamilton, ON"></div>
+        <div><label for="wPhone">Phone</label><input id="wPhone" type="text" maxlength="40"></div>
+        <div><label for="wEmail">Public email</label><input id="wEmail" type="text" maxlength="120" placeholder="office@church.ca"></div>
+        <div><label for="wContact">Contact email for this prospect (if different)</label><input id="wContact" type="text" maxlength="120" placeholder="Who we are talking to"></div>
+        <div><label for="wTone">Tone</label><select id="wTone"><option value="warm">Warm and friendly</option><option value="formal">Formal and traditional</option><option value="contemporary">Contemporary</option><option value="plain">Plain and simple</option></select></div>
+      </div>
+      <label for="wTimes" id="wTimesLabel">Service times</label>
+      <textarea id="wTimes" rows="2" maxlength="1500" placeholder="Sundays 10:30 am. Wednesday evening prayer 7 pm."></textarea>
+      <label for="wAbout" id="wAboutLabel">About the church: its story, values and who it serves</label>
+      <textarea id="wAbout" rows="4" maxlength="4000" placeholder="In their own words if you have them. This is the only source for the About page."></textarea>
+      <fieldset class="w-set"><legend>Pages to build <span class="hint">Home and Contact are always built.</span></legend><div class="w-pages" id="wPages"></div>
+        <label for="wCustom">Other pages (one per line, optional)</label><textarea id="wCustom" rows="2" maxlength="400" placeholder="Thrift shop&#10;Rentals"></textarea></fieldset>
+      <fieldset class="w-set"><legend>Design <span class="hint">Pick the look. Leave it unchosen and the AI picks from the same library.</span></legend>
+        <div class="w-fam" id="wFam"></div><div class="w-designs" id="wDesigns"></div>
+        <div class="pr-grid w-col">
+          <div><label for="wPrimary">Primary colour (optional, hex)</label><input id="wPrimary" type="text" maxlength="7" placeholder="#1F4E79"></div>
+          <div><label for="wAccent">Accent colour (optional, hex)</label><input id="wAccent" type="text" maxlength="7" placeholder="#C0A060"></div>
+          <div><label for="wLikes">Websites they like (up to 3, style only)</label><input id="wLikes" type="text" placeholder="https://… https://…"></div>
+        </div>
+      </fieldset>
+      <fieldset class="w-set"><legend>Logo and photos</legend>
+        <div class="pr-grid"><div><label for="wLogo">Logo</label><input id="wLogo" type="file" accept=".png,.jpg,.jpeg,.svg,.webp,.gif"></div>
+        <div><label for="wPhotos">Photos (building, people, activities)</label><input id="wPhotos" type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif"></div></div>
+        <div id="wPhotoRoles"></div>
+      </fieldset>
+      <fieldset class="w-set"><legend>Documents and notes</legend>
+        <label for="wDocs">Documents (bulletin, brochure, history, Word, PDF)</label>
+        <input id="wDocs" type="file" multiple accept=".txt,.md,.csv,.html,.htm,.rtf,.pdf,.doc,.docx,.odt,.xls,.xlsx">
+        <label for="wExtra">Anything else the site should say or the AI should know</label>
+        <textarea id="wExtra" rows="3" maxlength="4000" placeholder="Ministries, groups, history, people and their roles, what they want visitors to feel."></textarea>
+      </fieldset>
+      <div class="btns"><button class="primary" type="submit" id="wGo">Build the new website</button></div>
+      <p class="err" id="wErr"></p>
     </form>
   </details>
   <section id="dash" hidden>
