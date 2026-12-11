@@ -20,10 +20,10 @@ function docsBlock(docs) {
 	return out.length ? out.join('\n\n') : '';
 }
 
-export function buildBrief({ name, domain, platform, mode, notes, docs, existing, source = 'export', design = null, missing = [] }) {
+export function buildBrief({ name, domain, platform, mode, notes, docs, existing, source = 'export', design = null, missing = [], plan = null }) {
 	const preview = mode !== 'full';
 	const extra = docsBlock(docs);
-	if (source === 'new') return newSiteBrief({ name, notes, extra, existing, design, missing });
+	if (source === 'new') return newSiteBrief({ name, notes, extra, existing, design, missing, plan });
 	const lines = [
 		`# Build the website for ${name}`,
 		'',
@@ -69,7 +69,7 @@ export function buildBrief({ name, domain, platform, mode, notes, docs, existing
 }
 
 /** The brief for a brand-new site: there is no old site, the package holds facts and placeholders, and a design was (usually) chosen in the portal. */
-function newSiteBrief({ name, notes, extra, existing, design, missing }) {
+function newSiteBrief({ name, notes, extra, existing, design, missing, plan }) {
 	const lines = [
 		`# Build the new website for ${name}`,
 		'',
@@ -77,6 +77,7 @@ function newSiteBrief({ name, notes, extra, existing, design, missing }) {
 		`Build a **modern, welcoming, well-designed website** for ${name}. **There is no existing website.** The package you imported holds everything that is known: the facts the team entered (site-brief.md), one file per page in pages/ with the facts for that page, the logo and photos in images/, and the text of any documents they supplied.`,
 		'Use everything you know about good church and community websites, design and accessibility. Decide for yourself how to arrange each page so a first-time visitor finds the key times, the location, who they are and how to get in touch within seconds.',
 		'',
+		...(plan ? ['## The plan (from the client\'s own brief document: it decides the site)', plan.summary || '', `Build exactly these pages, in this order: ${plan.pages.map((p) => `${p.title} (/${p.slug})`).join(', ')}. Each page file in pages/ says what it must include and which part of the documents it comes from; the documents\' own wording is the source for the copy.`, ...(plan.design?.notes?.length ? ['', 'Design, accessibility and policy rules from the documents. **These override the chosen design where they conflict**, and a policy rule (for example "no AI-generated content in section X", "do not publish without approval") is binding: keep such sections as drafts and say so in your DONE summary.', ...plan.design.notes.map((n) => `- ${n}`)] : []), ''] : []),
 		'## The design',
 		design?.id ? `The team chose the design **${design.name}** (id \`${design.id}\`). Apply it first with cwai__design-select${design.primary || design.accent ? `, passing primary ${design.primary || 'unset'} and accent ${design.accent || 'unset'}` : ''}, then follow its how_to_apply steps. Do not pick a different design.` : 'No design was chosen. Read the Design section of site-brief.md (the tone, the sites they like, the logo) and choose the best fit from cwai__design-list yourself, then apply it. Do not stop to ask which design to use.',
 		'',
@@ -96,7 +97,7 @@ function newSiteBrief({ name, notes, extra, existing, design, missing }) {
 	];
 	if (existing) lines.push('', 'A preview of this site already exists on this WordPress site: keep its design and pages exactly as they are and add or complete the rest in the same style.');
 	if (notes) lines.push('', '## Notes from our team', String(notes).slice(0, 2000));
-	if (extra) lines.push('', '## Documents supplied (use their facts; quote their wording where it fits)', extra);
+	if (extra) lines.push('', plan ? '## The documents (the primary source: structure, wording, rules and facts come from here)' : '## Documents supplied (use their facts; quote their wording where it fits)', extra);
 	lines.push(
 		'', '## How to talk to the team (important)',
 		'- If you truly need an answer from a person, end your message with a line starting `QUESTION:` followed by one clear question. Optionally add a next line starting `OPTIONS:` with up to 4 short suggested answers separated by `|`. Then stop.',

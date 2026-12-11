@@ -377,6 +377,7 @@ const prospects = createProspects({
 	baseUrl: (env.PORTAL_URL || 'https://portal.churchwebglobal.com').replace(/\/$/, ''),
 	secret: [env.BUILD_LINK_SECRET, env.SESSION_SECRET, env.API_TOKEN, env.GATEWAY_ADMIN_KEY].filter(Boolean).join('|'),
 	autoDelete: /^(on|true|1|yes)$/i.test(String(env.PROSPECT_AUTODELETE || '')),
+	ai: () => assistant, /* made below; a new site's plan is read from its brief document with the assistant's plain completion */
 });
 app.use('/api/prospects', prospects.router({ need }));
 app.use('/api/build', prospects.buildRouter());

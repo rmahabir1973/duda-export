@@ -114,7 +114,7 @@ export function factsOf(b) {
 }
 const PLACEHOLDER = (what) => `[TO CONFIRM: ${what}]`;
 
-function pageBody(key, b, assets, custom) {
+function pageBody(key, b, assets, custom, planned = null) {
 	const t = TYPES[b.type], f = factsOf(b);
 	const img = (roles) => assets.filter((a) => roles.includes(a.role)).map((a) => `- images/${a.file} (${ROLES[a.role] || a.role}${a.caption ? ': ' + a.caption : ''})`);
 	const facts = (labels) => f.have.filter((l) => labels.some((x) => l.startsWith(`- ${x}`)));
@@ -143,9 +143,14 @@ function pageBody(key, b, assets, custom) {
 			out = '# Photo gallery\n' + section('Images for this page (all the uploaded photos)', img(['hero', 'building', 'people', 'activity', 'other']));
 			break;
 		default: {
-			const p = PAGES.find((x) => x.key === key), title = p ? p.title : custom;
-			out = `# ${title}\n\n${p ? p.desc : 'A page the team asked for.'}\n` + section('What is known', [`- ${PLACEHOLDER(`Content for the ${title} page: nothing was supplied. Build the page structure with clearly marked placeholder text that says what the ${t.label.toLowerCase()} needs to send.`)}`]) + section('Images for this page', img(['activity', 'people']));
+			const p = PAGES.find((x) => x.key === key), title = planned ? planned.title : p ? p.title : custom;
+			out = `# ${title}\n\n${planned ? planned.purpose || '' : p ? p.desc : 'A page the team asked for.'}\n` + (planned ? '' : section('What is known', [`- ${PLACEHOLDER(`Content for the ${title} page: nothing was supplied. Build the page structure with clearly marked placeholder text that says what the ${t.label.toLowerCase()} needs to send.`)}`])) + section('Images for this page', img(['activity', 'people']));
 		}
+	}
+	if (planned) {
+		if (planned.must_include?.length) out += section('Must include (from the brief document)', planned.must_include.map((m) => `- ${m}`));
+		if (planned.source) out += `\nSource: ${planned.source}\n`;
+		if (key !== 'home' && key !== 'contact') out += '\nTake the wording for this page from the documents in documents/ (and the build brief); where they have nothing for it, use a visible [TO CONFIRM: …] placeholder.\n';
 	}
 	if (b.extra && key === 'home') out += section('Other notes from the team', [b.extra]);
 	return out;
@@ -156,16 +161,20 @@ function pageBody(key, b, assets, custom) {
  * brief: from cleanBrief. docs: [{name, text, readable}] (uploaded documents, already extracted). assets: [{file, role, caption, bytes}] (file = name inside images/).
  * likes: [{url, style}] from styleFromHtml. Returns { zip (Buffer), pages, images, missing, root }.
  */
-export function buildPackage({ brief: b, docs = [], assets = [], likes = [], date = new Date() } = {}) {
+export function buildPackage({ brief: b, docs = [], assets = [], likes = [], plan = null, date = new Date() } = {}) {
 	const day = date.toISOString().slice(0, 10), stamp = day.replace(/-/g, ''), root = `${stamp}-${slugOf(b.name).slice(0, 40)}-new-site`;
 	const files = {};
 	const put = (p, s) => { files[`${root}/${p}`] = typeof s === 'string' ? strToU8(s) : new Uint8Array(s); };
 	const t = TYPES[b.type], f = factsOf(b);
-	const keys = [...b.pages.filter((k) => k !== 'contact'), ...b.customPages.map((c) => 'custom:' + c), 'contact'];
+	const planned = plan?.pages?.length ? plan.pages : null;
+	const keys = planned ? planned.map((p) => 'plan:' + p.slug) : [...b.pages.filter((k) => k !== 'contact'), ...b.customPages.map((c) => 'custom:' + c), 'contact'];
 	const pagesOut = [], manifest = [];
 	keys.forEach((k, i) => {
-		const custom = k.startsWith('custom:') ? k.slice(7) : '', def = PAGES.find((p) => p.key === k);
-		const title = custom || def.title, slug = custom ? slugOf(custom) : def.slug, body = pageBody(custom ? 'custom' : k, b, assets, custom);
+		const pp = k.startsWith('plan:') ? planned.find((x) => x.slug === k.slice(5)) : null;
+		const custom = k.startsWith('custom:') ? k.slice(7) : '', def = pp ? null : PAGES.find((p) => p.key === k);
+		const known = pp && PAGES.find((p) => p.slug === pp.slug);
+		const title = pp ? pp.title : custom || def.title, slug = pp ? pp.slug : custom ? slugOf(custom) : def.slug;
+		const body = pp ? pageBody(known ? known.key : 'custom', b, assets, '', pp) : pageBody(custom ? 'custom' : k, b, assets, custom);
 		const imgs = [...body.matchAll(/^- images\/(\S+) \((.*)\)$/gm)].map((m) => ({ file: `images/${m[1]}`, alt: m[2] }));
 		const no = String(i + 1).padStart(3, '0'), file = `pages/${no}-${slug}.md`;
 		const fm = ['---', `title: ${yq(title)}`, 'type: "page"', 'old_url: ""', `old_path: ${yq(slug === 'home' ? '/' : '/' + slug + '/')}`, `suggested_slug: ${yq(slug)}`, 'suggested_action: migrate', 'meta_description: ""', 'noindex: false', 'last_modified: ""', `word_count: ${words(body)}`, `images: ${yq(imgs)}`, 'documents: []', 'embeds: []', '---', ''].join('\n');
@@ -190,7 +199,10 @@ export function buildPackage({ brief: b, docs = [], assets = [], likes = [], dat
 
 Exported ${day} from the brief entered in the ChurchWeb portal. **This is a brand-new website: there is no existing site.** Everything below is what the team and the ${t.label.toLowerCase()} supplied. Nothing else is known.
 
-## At a glance
+${plan ? `## Plan from the brief document (this decides the site)
+${plan.summary || ''}
+${plan.design?.notes?.length ? `\n### Design and policy rules from the documents (these override the chosen design where they conflict)\n${plan.design.notes.map((n) => `- ${n}`).join('\n')}\n` : ''}${plan.missing?.length ? `\n### Still missing according to the plan\n${plan.missing.map((n) => `- ${n}`).join('\n')}\n` : ''}
+` : ''}## At a glance
 - Type: ${t.label}${b.kind ? ` (${b.kind})` : ''}
 - Pages to build: ${pagesOut.length} (${pagesOut.map((p) => p.title).join(', ')})
 - Images supplied: ${assets.length}${logo ? ' (including the logo)' : ' (no logo)'}; documents: ${docRows.filter((d) => d.readable).length}
@@ -229,5 +241,5 @@ ${pagesOut.map((p, i) => `| ${i + 1} | ${p.title} | ${p.slug} | ${p.images} |`).
 	put('README.md', `# ${b.name}: new website package\n\nMade by the ChurchWeb portal from a brief (no existing site). Start with **site-brief.md**.\n\n- \`pages/\` one Markdown file per page to build (facts and placeholders)\n- \`images/\` the logo and photos supplied\n- \`documents/\` text of the documents supplied\n- \`data/\` brand.json (design choice and colours), pages.json, nav.json, flags.csv (missing facts)\n`);
 	put('assistant-prompts.md', `# New website\n\nThis package was made from a brief, not from an old site. Read site-brief.md, apply the design named there, then build every page in pages/ using only the facts given, keeping each [TO CONFIRM: …] placeholder visible.\n`);
 	const zip = Buffer.from(zipSync(files, { level: 6 }));
-	return { zip, root, pages: pagesOut.length, images: assets.length, docs: docRows.filter((d) => d.readable).length, missing: f.missing };
+	return { zip, root, pages: pagesOut.length, images: assets.length, docs: docRows.filter((d) => d.readable).length, missing: [...f.missing, ...(plan?.missing || []).filter((m) => !f.missing.includes(m))] };
 }

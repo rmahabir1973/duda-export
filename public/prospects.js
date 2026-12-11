@@ -48,6 +48,7 @@ function actions(c) {
 	const out = [];
 	if (c.canRetry) out.push(`<button class="primary sm2" data-run="${c.id}">Try again</button>`);
 	if (c.canStart && !c.canRetry && c.runState === 'idle') out.push(`<button class="primary sm2" data-run="${c.id}">Start</button>`);
+	if (c.canPlan) out.push(`<button class="sm2" data-replan="${c.id}" ${c.planning ? 'disabled' : ''}>${c.planning ? 'Reading the brief…' : c.plan ? 'Re-plan from brief' : 'Plan from brief'}</button>`);
 	if (c.previewUrl && c.runState === 'done') out.push(`<a class="btn sm" href="${esc(c.previewUrl)}" target="_blank" rel="noopener">Preview</a>`);
 	if (c.canRestart) out.push(confirmRestart === c.id ? `<button class="sm primary" data-restart2="${c.id}">Yes, stop and restart</button> <button class="sm" data-restartno="1">Cancel</button>` : `<button class="sm" data-restart="${c.id}" title="Stop the build and start it again">Stop &amp; restart</button>`);
 	if (c.canLogin) out.push(`<button class="sm" data-login="${c.id}" title="Sign in to this site's WordPress admin">WP-Admin</button>`);
@@ -81,7 +82,8 @@ function detail(c) {
 	const blocked = cur.state === 'blocked' ? `<div class="hint">Until then you can do the last step by hand: <a href="/api/prospects/${c.id}/package">download the ZIP</a>, open <a href="${esc(c.previewUrl)}/wp-admin" target="_blank" rel="noopener">the site</a>, then Site Assistant → Import.</div>` : '';
 	const adm = adminShown[c.id] ? `<div class="hint">Admin login: <code>${esc(adminShown[c.id].login)}</code> / <code>${esc(adminShown[c.id].password)}</code></div>` : '';
 	const docs = c.docs.length ? `<ul class="pr-docs">${c.docs.map((d) => `<li class="${d.readable ? '' : 'bad'}">${esc(d.name)} <small>${esc(d.note || '')}</small></li>`).join('')}</ul>` : '';
-	const fresh = c.source === 'new' ? `<div class="hint"><b>New website:</b> ${esc(c.pages.join(', '))}. Design: ${c.design ? `<b>${esc(c.design.name)}</b>${c.design.primary || c.design.accent ? ` (${[c.design.primary, c.design.accent].filter(Boolean).map(esc).join(' / ')})` : ''}` : 'the AI chooses'}.${c.likes?.length ? ` Style references: ${c.likes.map(esc).join(', ')}.` : ''}</div>
+	const fresh = c.source === 'new' ? `<div class="hint"><b>New website${c.plan ? ' (planned from ' + esc(c.plan.docs.join(', ')) + (c.plan.editedAt ? ', edited' : '') + ')' : ''}:</b> ${esc(c.pages.join(', '))}. Design: ${c.design ? `<b>${esc(c.design.name)}</b>${c.design.primary || c.design.accent ? ` (${[c.design.primary, c.design.accent].filter(Boolean).map(esc).join(' / ')})` : ''}` : 'the AI chooses'}.${c.likes?.length ? ` Style references: ${c.likes.map(esc).join(', ')}.` : ''}</div>
+		${c.plan?.designNotes?.length ? `<details class="pr-more"><summary>Design and policy rules from the brief (${c.plan.designNotes.length})</summary><ul class="pr-docs">${c.plan.designNotes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : ''}
 		${c.assets?.length ? `<div class="hint">Images: ${c.assets.map((a) => `<span class="w-img">${esc(a.name)} <small>(${esc(a.roleLabel)})</small></span>`).join(', ')}</div>` : '<div class="hint">No logo or photos were supplied.</div>'}
 		${c.missing?.length ? `<div class="hint"><b>Needs the client's answer</b> (shown on the site as "to be confirmed"):</div><ul class="pr-missing">${c.missing.map((m) => `<li>${esc(m)}</li>`).join('')}</ul>` : ''}` : '';
 	return `${custOpen === c.id ? custFormHtml(c) : ''}<ol class="stages">${c.stages.map(stageHtml).join('')}</ol>
@@ -244,6 +246,34 @@ const upload = async (id, kind, file, extra = {}) => {
 	const r = await fetch(`/api/prospects/${id}/${kind}`, { method: 'POST', headers: { 'X-Requested-With': 'duda-export', 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name), ...extra }, body: file });
 	if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(`${file.name}: ${j.error || 'could not upload'}`); }
 };
+/* the plan review: the AI's proposal from the brief document, editable before anything is built */
+let planFor = null;
+function renderPlan(c) {
+	const box = $('planBox'); planFor = c.id; box.hidden = false; $('newForm').hidden = true; $('newSiteForm').hidden = true; document.querySelector('.pr-kind').hidden = true;
+	const pl = c.plan;
+	box.innerHTML = `<h3>Proposed website for ${esc(c.name)}</h3>
+		<p class="hint">Read from ${esc((pl.docs || []).join(', ') || 'the brief')}. Fix anything that is wrong or missing, then build. Titles and the one-line purpose can be edited; drag is not supported, so re-order by renumbering.</p>
+		${pl.summary ? `<p>${esc(pl.summary)}</p>` : ''}
+		${pl.designNotes.length ? `<details class="pr-more" open><summary>Design and policy rules found in the brief (${pl.designNotes.length})</summary><ul class="pr-docs">${pl.designNotes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul></details>` : ''}
+		<table class="w-plan-pages"><thead><tr><th>#</th><th>Page</th><th>Purpose and what it must include</th><th></th></tr></thead><tbody>
+		${pl.pages.map((pg, i) => `<tr data-i="${i}"><td><input type="number" class="w-ord" value="${i + 1}" min="1" max="99"></td><td><input type="text" class="w-title" value="${esc(pg.title)}" maxlength="80"></td><td><input type="text" class="w-purpose" value="${esc(pg.purpose)}" maxlength="300">${pg.must_include?.length ? `<small>${esc(pg.must_include.join(' · '))}</small>` : ''}${pg.source ? `<small class="muted">Source: ${esc(pg.source)}</small>` : ''}</td><td><button type="button" class="sm w-drop" title="Leave this page out">×</button></td></tr>`).join('')}
+		</tbody></table>
+		<p><button type="button" class="sm" id="wAddPage">+ Add a page</button></p>
+		${pl.missing.length ? `<p class="hint"><b>The brief does not supply:</b> ${esc(pl.missing.join('; '))}. These will show as "to be confirmed".</p>` : ''}
+		<div class="btns"><button type="button" class="primary" id="wBuild">Build this website</button> <button type="button" id="wReplan">Read the brief again</button> <button type="button" id="wLater">Keep for later</button> <span class="hint" id="wPlanBusy"></span></div>
+		<p class="err" id="wPlanErr"></p>`;
+}
+const planPages = () => [...$('planBox').querySelectorAll('tbody tr')].map((tr) => ({ ord: Number(tr.querySelector('.w-ord').value) || 999, title: tr.querySelector('.w-title').value, purpose: tr.querySelector('.w-purpose').value, must_include: planFor && cur(planFor)?.plan?.pages[Number(tr.dataset.i)]?.must_include || [], source: cur(planFor)?.plan?.pages[Number(tr.dataset.i)]?.source || '' })).sort((x, y) => x.ord - y.ord).filter((x) => x.title.trim());
+const cur = (id) => rows.find((r) => r.id === id);
+document.addEventListener('click', async (e) => {
+	if (e.target.matches('.w-drop')) { e.target.closest('tr').remove(); return; }
+	if (e.target.id === 'wAddPage') { const tb = $('planBox').querySelector('tbody'), n = tb.children.length + 1; tb.insertAdjacentHTML('beforeend', `<tr data-i="-1"><td><input type="number" class="w-ord" value="${n}" min="1" max="99"></td><td><input type="text" class="w-title" value="" maxlength="80" placeholder="Page title"></td><td><input type="text" class="w-purpose" value="" maxlength="300" placeholder="What it is for"></td><td><button type="button" class="sm w-drop">×</button></td></tr>`); return; }
+	if (e.target.id === 'wLater') { $('planBox').hidden = true; planFor = null; document.querySelector('.pr-kind').hidden = false; showKind(); return; }
+	if (e.target.id === 'wReplan' && planFor) { await withBusy('wPlanBusy', 'wPlanErr', 'Reading the brief again (up to a minute)…', async () => { const c = await api(`/api/prospects/${planFor}/plan`, { method: 'POST', body: '{}' }); rows = rows.map((r) => (r.id === c.id ? c : r)); renderPlan(c); }); return; }
+	if (e.target.id === 'wBuild' && planFor) { await withBusy('wPlanBusy', 'wPlanErr', 'Saving the plan and starting…', async () => { await api(`/api/prospects/${planFor}/plan`, { method: 'PUT', body: JSON.stringify({ pages: planPages() }) }); await api(`/api/prospects/${planFor}/run`, { method: 'POST', body: '{}' }); openCards.add(planFor); $('planBox').hidden = true; $('newBox').open = false; planFor = null; document.querySelector('.pr-kind').hidden = false; showKind(); await load(); }); return; }
+	const rp = e.target.closest('[data-replan]'); if (rp) { rp.disabled = true; rp.textContent = 'Reading the brief…'; try { const c = await api(`/api/prospects/${rp.dataset.replan}/plan`, { method: 'POST', body: '{}' }); rows = rows.map((r) => (r.id === c.id ? c : r)); $('newBox').open = true; renderPlan(c); $('planBox').scrollIntoView({ behavior: 'smooth' }); } catch (x) { alert(x.message); } await load(); }
+});
+async function withBusy(busyId, errId, text, fn) { $(busyId).textContent = text; $(errId).textContent = ''; try { await fn(); } catch (x) { $(errId).textContent = x.message; } $(busyId).textContent = ''; }
 $('newSiteForm').addEventListener('submit', async (e) => {
 	e.preventDefault(); $('wErr').textContent = ''; $('wGo').disabled = true;
 	try {
@@ -252,15 +282,21 @@ $('newSiteForm').addEventListener('submit', async (e) => {
 			times: $('wTimes').value, about: $('wAbout').value, extra: $('wExtra').value, pages: [...document.querySelectorAll('input[name=wpage]:checked')].map((x) => x.value), customPages: $('wCustom').value,
 			design: { id: wDesign, primary: $('wPrimary').value, accent: $('wAccent').value }, likes: $('wLikes').value, start: false,
 		};
-		const c = await api('/api/prospects/new', { method: 'POST', body: JSON.stringify(body) });
+		$('wBusy').textContent = 'Saving…';
+		let c = await api('/api/prospects/new', { method: 'POST', body: JSON.stringify(body) });
 		const errs = [];
 		const tryUp = async (fn) => { try { await fn(); } catch (x) { errs.push(x.message); } };
 		if ($('wLogo').files[0]) await tryUp(() => upload(c.id, 'assets', $('wLogo').files[0], { 'X-Role': 'logo' }));
 		for (const p of photoFiles) await tryUp(() => upload(c.id, 'assets', p.file, { 'X-Role': p.role || 'other', 'X-Caption': encodeURIComponent(p.caption || '') }));
-		for (const f of [...$('wDocs').files]) await tryUp(() => upload(c.id, 'docs', f));
-		if (errs.length) $('wErr').textContent = errs.join(' · ') + ' — the rest was kept and the build started.';
-		await api(`/api/prospects/${c.id}/run`, { method: 'POST', body: '{}' });
-		$('newSiteForm').reset(); photoFiles = []; wDesign = ''; renderPhotoRoles(); renderDesigns(); renderType(); $('newBox').open = false; openCards.add(c.id);
+		const docs = [...$('wDocs').files];
+		for (const f of docs) { $('wBusy').textContent = `Reading ${f.name}…`; await tryUp(() => upload(c.id, 'docs', f)); }
+		if (errs.length) $('wErr').textContent = errs.join(' · ');
+		$('newSiteForm').reset(); photoFiles = []; wDesign = ''; renderPhotoRoles(); renderDesigns(); renderType();
+		if (docs.length) {
+			$('wBusy').textContent = 'The AI is reading the brief and proposing the pages (up to a minute)…';
+			try { c = await api(`/api/prospects/${c.id}/plan`, { method: 'POST', body: '{}' }); await load(); renderPlan(c); $('planBox').scrollIntoView({ behavior: 'smooth' }); }
+			catch (x) { $('wErr').textContent = `${x.message} The prospect is saved: press "Plan from brief" on its row to try again, or Start to build from the form.`; await load(); }
+		} else { await api(`/api/prospects/${c.id}/run`, { method: 'POST', body: '{}' }); $('newBox').open = false; openCards.add(c.id); await load(); }
 	} catch (x) { $('wErr').textContent = x.message; }
-	$('wGo').disabled = false; await load();
+	$('wBusy').textContent = ''; $('wGo').disabled = false;
 });

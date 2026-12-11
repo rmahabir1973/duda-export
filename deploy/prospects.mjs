@@ -13,6 +13,7 @@ import { extractDocument } from './docs.mjs';
 import { buildBrief } from './brief.mjs';
 import { cleanBrief, buildPackage, styleFromHtml, ROLES, PAGES, TYPES, MAX_LIKES } from './newsite.mjs';
 import { DESIGNS, FAMILIES, designById } from './designs.mjs';
+import { planSite, cleanPlan, mergeFacts } from './plan.mjs';
 
 const DAY = 86400000;
 export const PREVIEW_DAYS = 30;
@@ -67,7 +68,7 @@ export function platformFromHtml(html) {
 }
 const titleOf = (html) => { const m = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(String(html || '').slice(0, 200000)); return m ? m[1] : ''; };
 
-export function createProspects({ store, clients, exporter, dataDir, notify = null, secret = '', now = Date.now, autoDelete = false, alertTo = [], baseUrl = '', engine = realChecks, log = console.error } = {}) {
+export function createProspects({ store, clients, exporter, dataDir, notify = null, secret = '', now = Date.now, autoDelete = false, alertTo = [], baseUrl = '', engine = realChecks, log = console.error, ai = null } = {}) {
 	const dir = (id) => path.join(dataDir, 'prospects', id);
 	const key = crypto.createHash('sha256').update('prospects|' + (secret || crypto.randomBytes(32).toString('hex'))).digest();
 	const busy = new Set();
@@ -92,16 +93,52 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 
 	/* ------------------------------------------------------------ step 2: export */
 	/** A brand-new site has nothing to export: the package is built here from the brief, the documents and the images. */
+	const aiOf = () => (typeof ai === 'function' ? ai() : ai);
+	const readableDocs = (ch) => (ch.prospect.docs || []).filter((d) => d.text);
+	const planning = new Set();
+	/** Read the uploaded brief and propose the site: pages, what each must say, design rules, facts. Replaces the form's page list. */
+	async function plan(id) {
+		const ch = store.get(id); if (!ch?.prospect) throw new Error('Not a prospect.');
+		if (!isNew(ch)) throw new Error('Only a new website is planned from a document; an existing site has its own pages.');
+		if (!readableDocs(ch).length) throw new Error('Upload a brief (Word, PDF or text) first: the plan is read from it.');
+		if (ch.run?.steps.build.state !== 'waiting') throw new Error('The build has started, so the plan cannot change any more.');
+		const a = aiOf(); if (!a?.configured?.()) throw new Error('The AI is not set up on this server (GATEWAY_ADMIN_KEY).');
+		if (planning.has(id)) throw new Error('The plan is already being read. Give it a minute.');
+		planning.add(id);
+		try {
+			const out = await planSite({ brief: ch.prospect.brief, docs: readableDocs(ch), complete: a.complete });
+			store.update(id, (c) => { c.prospect.plan = out; });
+			note(id, `Planned ${out.pages.length} pages from ${out.docs.join(', ')}`);
+			if (ch.run?.steps.export.state === 'done') await stepPackage(store.get(id)); // the package already built must follow the plan
+			return store.get(id);
+		} finally { planning.delete(id); }
+	}
+	/** The team's edited version of the proposal (titles, purposes, order). */
+	async function setPlan(id, pages) {
+		const ch = store.get(id); if (!ch?.prospect?.plan) throw new Error('There is no plan to edit yet.');
+		if (ch.run?.steps.build.state !== 'waiting') throw new Error('The build has started, so the plan cannot change any more.');
+		const next = cleanPlan({ ...ch.prospect.plan, pages });
+		if (!next.pages.length) throw new Error('Keep at least one page.');
+		store.update(id, (c) => { c.prospect.plan = { ...c.prospect.plan, pages: next.pages, editedAt: now() }; });
+		if (ch.run?.steps.export.state === 'done') await stepPackage(store.get(id));
+		return store.get(id);
+	}
 	async function stepPackage(ch) {
-		const p = ch.prospect;
+		let p = ch.prospect;
 		setStep(ch.id, 'export', { state: 'working', message: 'Putting the brief, documents and images into a package…', pct: 20 });
+		if (!p.plan && readableDocs(ch).length && aiOf()?.configured?.()) {
+			// a document was supplied but nobody asked for the plan (the assistant, or a run started in a hurry): read it now rather than build a generic site
+			setStep(ch.id, 'export', { state: 'working', message: 'Reading the uploaded brief to plan the pages…', pct: 10 });
+			try { const out = await planSite({ brief: p.brief, docs: readableDocs(ch), complete: aiOf().complete }); store.update(ch.id, (c) => { c.prospect.plan = out; }); note(ch.id, `Planned ${out.pages.length} pages from ${out.docs.join(', ')}`); p = store.get(ch.id).prospect; }
+			catch (e) { note(ch.id, `Could not plan from the document (${e.message}); using the pages on the form`); }
+		}
 		const likes = [];
 		for (const u of p.brief.likes || []) {
 			try { const r = await Promise.race([clients.http.get(u), new Promise((res) => setTimeout(() => res(null), 15000).unref?.())]); likes.push({ url: u, style: styleFromHtml(r && r.status < 400 ? r.text : '') }); }
 			catch { likes.push({ url: u, style: styleFromHtml('') }); }
 		}
 		const assets = (p.assets || []).map((a) => ({ file: a.file, role: a.role, caption: a.caption || '', bytes: fs.readFileSync(path.join(dir(ch.id), 'assets', a.file)) }));
-		const out = buildPackage({ brief: p.brief, docs: p.docs || [], assets, likes, date: new Date(now()) });
+		const out = buildPackage({ brief: mergeFacts(p.brief, p.plan), docs: p.docs || [], assets, likes, plan: p.plan || null, date: new Date(now()) });
 		fs.mkdirSync(dir(ch.id), { recursive: true });
 		fs.writeFileSync(path.join(dir(ch.id), 'export.zip'), out.zip);
 		store.update(ch.id, (c) => { c.prospect.exported = { pages: out.pages, images: out.images, zipMB: Math.round(out.zip.length / 104857.6) / 10, at: now() }; c.prospect.missing = out.missing; c.prospect.likesSeen = likes; });
@@ -268,8 +305,8 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		return { total: Math.round(rows.reduce((a, x) => a + x.usd, 0) * 100) / 100, last30: Math.round(rows.filter((x) => x.at >= since).reduce((a, x) => a + x.usd, 0) * 100) / 100, preview: stat(by('preview')), full: stat(by('full')) };
 	}
 
-	const designOf = (ch) => { const d = ch.prospect.brief?.design || {}, lib = d.id ? designById(d.id) : null; return lib ? { id: lib.id, name: lib.name, family: lib.family, primary: d.primary || '', accent: d.accent || '' } : null; };
-	const briefFor = (ch) => buildBrief({ name: ch.name, domain: ch.prospect.domain, platform: ch.prospect.platform, mode: ch.prospect.mode, notes: ch.prospect.notes, docs: ch.prospect.docs, existing: !!ch.prospect.switchedAt, source: ch.prospect.source || 'export', design: designOf(ch), missing: ch.prospect.missing || [] });
+	const designOf = (ch) => { const d = ch.prospect.brief?.design || {}, lib = designById(d.id || ch.prospect.plan?.design?.design_id || ''); return lib ? { id: lib.id, name: lib.name, family: lib.family, primary: d.primary || '', accent: d.accent || '' } : null; };
+	const briefFor = (ch) => buildBrief({ name: ch.name, domain: ch.prospect.domain, platform: ch.prospect.platform, mode: ch.prospect.mode, notes: ch.prospect.notes, docs: ch.prospect.docs, existing: !!ch.prospect.switchedAt, source: ch.prospect.source || 'export', design: designOf(ch), missing: ch.prospect.missing || [], plan: ch.prospect.plan || null });
 	async function stepBuild(ch) {
 		const run = ch.run, b = run.steps.build;
 		if (b.state === 'done' || b.state === 'needs_input') return false;
@@ -508,7 +545,9 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 			question: s.build.state === 'needs_input' ? s.build.question : null,
 			notes: p.notes || '', url: p.url || '', siteReadyAt: p.siteReadyAt || null, switchedAt: p.switchedAt || null, slug: ch.slug,
 			canFull: !fresh && p.mode !== 'full' && s.build.state === 'done' && run.state === 'done',
-			source: fresh ? 'new' : 'export', design, type: fresh ? p.brief.type : '', pages: fresh ? [...p.brief.pages.map((k) => PAGES.find((x) => x.key === k)?.title || k), ...p.brief.customPages] : [], missing: p.missing || [], likes: fresh ? p.brief.likes : [],
+			source: fresh ? 'new' : 'export', design, type: fresh ? p.brief.type : '', pages: fresh ? (p.plan?.pages?.length ? p.plan.pages.map((x) => x.title) : [...p.brief.pages.map((k) => PAGES.find((x) => x.key === k)?.title || k), ...p.brief.customPages]) : [], missing: p.missing || [], likes: fresh ? p.brief.likes : [],
+			plan: fresh && p.plan ? { summary: p.plan.summary, pages: p.plan.pages, designNotes: p.plan.design?.notes || [], missing: p.plan.missing || [], docs: p.plan.docs || [], at: p.plan.at, editedAt: p.plan.editedAt || null } : null,
+			canPlan: fresh && readableDocs(ch).length > 0 && s.build.state === 'waiting' && !!aiOf()?.configured?.(), planning: planning.has(ch.id),
 			assets: (p.assets || []).map((a) => ({ n: a.n, name: a.name, role: a.role, roleLabel: ROLES[a.role] || a.role, caption: a.caption || '', size: a.size })),
 			canLogin: s.site.state === 'done',
 			warning: p.existingOurs ? 'This domain already points at our hosting, so it may be a live site. The preview is built separately and never touches it. Going live is blocked until you swap it by hand.' : p.platform === 'WordPress' ? 'This is a WordPress site. The preview is built separately and never touches it.' : '',
@@ -630,6 +669,8 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 		r.post('/new', wrap(async (req, res) => { const c = await createNew(req.body || {}, req.by); if (req.body?.start === true) { start(c.id); tick(c.id); } res.status(201).json(view(store.get(c.id))); }));
 		r.post('/:id/assets', express.raw({ type: () => true, limit: MAX_IMG + 1024 }), wrap(async (req, res) => { if (!pick(req, res)) return; res.json(view(addAsset(req.params.id, decodeURIComponent(req.get('x-filename') || ''), String(req.get('x-role') || ''), decodeURIComponent(req.get('x-caption') || ''), req.body))); }));
 		r.delete('/:id/assets/:n', wrap(async (req, res) => { if (!pick(req, res)) return; removeAsset(req.params.id, req.params.n); res.json(view(store.get(req.params.id))); }));
+		r.post('/:id/plan', wrap(async (req, res) => { if (!pick(req, res)) return; res.json(view(await plan(req.params.id))); }));
+		r.put('/:id/plan', wrap(async (req, res) => { if (!pick(req, res)) return; res.json(view(await setPlan(req.params.id, req.body?.pages || []))); }));
 		r.get('/:id', (req, res) => { const c = pick(req, res); if (c) res.json(view(c)); });
 		r.post('/:id/run', wrap(async (req, res) => { if (!pick(req, res)) return; start(req.params.id); tick(req.params.id); res.json(view(store.get(req.params.id))); }));
 		r.post('/:id/answer', wrap(async (req, res) => { if (!pick(req, res)) return; answer(req.params.id, req.body?.questionId, req.body?.answer); res.json(view(store.get(req.params.id))); }));
@@ -674,5 +715,5 @@ export function createProspects({ store, clients, exporter, dataDir, notify = nu
 	};
 	const stopTimers = () => { for (const t of timers) { clearInterval(t); clearTimeout(t); } timers = []; };
 
-	return { costTotalRefresh, ctxFor, create, createNew, addAsset, removeAsset, catalogue, detect, start, tick, tickAll, costRefresh, costSummary, reportBuild, answer, cleanup, restartBuild, addDoc, removeDoc, keep, extend, licence, remove, switchToFull, adminLink, sweep, view, router, buildRouter, sign, verify, startTimers, stopTimers, briefFor };
+	return { costTotalRefresh, ctxFor, create, createNew, addAsset, removeAsset, catalogue, plan, setPlan, detect, start, tick, tickAll, costRefresh, costSummary, reportBuild, answer, cleanup, restartBuild, addDoc, removeDoc, keep, extend, licence, remove, switchToFull, adminLink, sweep, view, router, buildRouter, sign, verify, startTimers, stopTimers, briefFor };
 }

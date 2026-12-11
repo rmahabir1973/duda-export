@@ -9,6 +9,7 @@ import { createProspects } from '../deploy/prospects.mjs';
 import { cleanBrief, buildPackage, styleFromHtml, factsOf, PAGES, TYPES } from '../deploy/newsite.mjs';
 import { DESIGNS, FAMILIES, designById, cleanHex } from '../deploy/designs.mjs';
 import { buildBrief } from '../deploy/brief.mjs';
+import { cleanPlan, planSite, mergeFacts } from '../deploy/plan.mjs';
 
 const OK = new Set(['ok', 'info', 'warn']);
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8cfc0f01f0005000201e2b1f8a90000000049454e44ae426082', 'hex');
@@ -180,4 +181,80 @@ test('a new-site prospect: created from a brief, images added, packaged without 
 	v = r.p.view(ch); assert.equal(v.missing.length, 3); assert.equal(v.exported.pages, 8);
 	assert.equal(r.p.catalogue().designs.length, 25); assert.equal(r.p.catalogue().pages.find((x) => x.key === 'home').always, true);
 	await assert.rejects(r.p.createNew({ name: 'X' }), /Type the church name/);
+});
+
+/* ------------------------------------------------------------ planning from a brief document */
+test('cleanPlan: keeps what can be built from, drops the rest, always has a home page', () => {
+	const p = cleanPlan('```json\n' + JSON.stringify({ summary: 'A cluster site.', pages: [{ title: 'Front page', slug: 'index', purpose: 'x' }, { title: 'Little Current', slug: 'Little Current!', must_include: ['Service 10 am', 7], source: 'brief §2' }, { title: 'Little Current', slug: 'little-current' }, { title: '' }], facts: { phone: '705 555', email: 'bad', about: 'Five charges.' }, design: { notes: ['Arial only', ''], design_id: 'MODERN-2' }, missing: ['Address', ''] }) + '\n```');
+	assert.deepEqual(p.pages.map((x) => x.slug), ['home', 'little-current', 'little-current-2']);
+	assert.deepEqual(p.pages[1].must_include, ['Service 10 am', '7']);
+	assert.deepEqual(p.facts, { phone: '705 555', about: 'Five charges.' });
+	assert.deepEqual(p.design, { notes: ['Arial only'], design_id: 'modern-2' });
+	assert.deepEqual(p.missing, ['Address']);
+	assert.equal(cleanPlan({ pages: [{ title: 'About', slug: 'about' }] }).pages[0].slug, 'home'); // a home page is added when the model forgot it
+	assert.throws(() => cleanPlan('not json at all'), /usable plan/);
+	assert.deepEqual(mergeFacts({ name: 'A', phone: '', about: 'typed' }, { facts: { name: 'B', phone: '1', about: 'doc' } }), { name: 'A', phone: '1', about: 'typed' });
+});
+
+const PLAN_JSON = JSON.stringify({ summary: 'Cluster site for five pastoral charges.', pages: [{ title: 'Home', slug: 'home', purpose: 'Represents all five charges', must_include: ['Little Current', 'Western Manitoulin', 'Lyons Memorial (Gore Bay)', 'Trinity Manitoulin (Mindemoya)', 'Manitowaning'], source: 'brief §1' }, { title: 'Lyons Memorial', slug: 'lyons-memorial', purpose: 'The Gore Bay congregation', must_include: ['Service times from §4'], source: 'brief §4' }, { title: 'Contact', slug: 'contact', purpose: 'Reach the cluster office' }], facts: { phone: '705 555 0100', times: 'Sundays 10 am (Gore Bay)' }, design: { notes: ['Arial, high contrast', 'Lite and Full versions for low bandwidth', 'No AI-generated content on the history page without approval'] }, missing: ['Address of the cluster office'] });
+
+test('planSite sends the form and the documents to the model and returns a clean plan', async () => {
+	const calls = [];
+	const complete = async (sys, user, opts) => { calls.push({ sys, user, opts }); return PLAN_JSON; };
+	const brief = cleanBrief({ type: 'church', name: 'Manitoulin United Churches', pages: ['about'] });
+	const out = await planSite({ brief, docs: [{ name: 'Brief.docx', text: 'x'.repeat(70000) }, { name: 'scan.pdf' }], complete });
+	assert.equal(out.pages.length, 3); assert.equal(out.chars, 60000); assert.deepEqual(out.docs, ['Brief.docx']);
+	assert.match(calls[0].sys, /documents are the primary source/); assert.match(calls[0].user, /<form>\ntype: church\nname: Manitoulin United Churches/); assert.match(calls[0].user, /<document name="Brief.docx">/);
+	assert.equal(calls[0].opts.maxTokens, 4000);
+	await assert.rejects(planSite({ brief, docs: [{ name: 'scan.pdf' }], complete }), /no readable document/);
+	await assert.rejects(planSite({ brief, docs: [{ name: 'a.txt', text: 'hi' }], complete: async () => '{"pages":[]}' }), /did not propose any pages/);
+});
+
+test('a document-led new site: the plan decides the package and the brief; the form pages are ignored', () => {
+	const brief = cleanBrief({ type: 'church', name: 'Manitoulin United Churches', pages: ['about', 'worship'] });
+	const plan = cleanPlan(PLAN_JSON);
+	const out = buildPackage({ brief: mergeFacts(brief, plan), plan, docs: [{ name: 'Brief.docx', text: 'The brief.' }], date: new Date('2026-12-10T12:00:00Z') });
+	assert.equal(out.pages, 3);
+	assert.ok(out.missing.includes('Address') && out.missing.includes('Address of the cluster office') && !out.missing.includes('Phone')); // the phone came from the document
+	const files = unzipSync(new Uint8Array(out.zip)), root = Object.keys(files)[0].split('/')[0], get = (p) => strFromU8(files[`${root}/${p}`]);
+	const names = Object.keys(files).filter((n) => n.includes('/pages/')).map((n) => n.split('/pages/')[1]).sort();
+	assert.deepEqual(names, ['001-home.md', '002-lyons-memorial.md', '003-contact.md']);
+	assert.match(get('pages/001-home.md'), /Must include \(from the brief document\)[\s\S]*- Lyons Memorial \(Gore Bay\)/);
+	assert.match(get('pages/001-home.md'), /Sundays 10 am \(Gore Bay\)/);
+	assert.match(get('pages/002-lyons-memorial.md'), /# Lyons Memorial\n\nThe Gore Bay congregation[\s\S]*Source: brief §4[\s\S]*Take the wording for this page from the documents/);
+	assert.match(get('site-brief.md'), /## Plan from the brief document[\s\S]*Cluster site for five[\s\S]*- Arial, high contrast[\s\S]*Still missing according to the plan\n- Address of the cluster office/);
+	const b = buildBrief({ name: 'Manitoulin', source: 'new', plan, design: null, missing: out.missing, docs: [{ name: 'Brief.docx', text: 'The brief.' }] });
+	assert.match(b, /Build exactly these pages, in this order: Home \(\/home\), Lyons Memorial \(\/lyons-memorial\), Contact \(\/contact\)/);
+	assert.match(b, /These override the chosen design where they conflict[\s\S]*- No AI-generated content on the history page without approval/);
+	assert.match(b, /## The documents \(the primary source/);
+});
+
+test('runner: with a brief document the plan is read, can be edited, re-packages, and is read on its own if a run starts without it', async () => {
+	const r = rig(); let calls = 0;
+	r.ai = { configured: () => true, complete: async () => { calls++; return PLAN_JSON; } };
+	const p2 = createProspects({ store: r.store, clients: { cfg: { previewDomain: 'churchwebglobal.com' }, http: { get: async () => ({ status: 200, text: '' }) }, hostinger: { available: () => false }, gateway: { available: () => false } }, exporter: { enqueue: async () => { throw new Error('no'); }, get: () => null }, dataDir: r.dir, secret: 'k', now: () => r.clock.t, log: () => {}, ai: () => r.ai });
+	const c = await p2.createNew({ type: 'church', name: 'Manitoulin United Churches' });
+	await assert.rejects(p2.plan(c.id), /Upload a brief/);
+	await p2.addDoc(c.id, 'Brief.txt', Buffer.from('Five pastoral charges. Arial only.'));
+	let v = p2.view(r.store.get(c.id)); assert.equal(v.canPlan, true); assert.equal(v.plan, null);
+	await p2.plan(c.id); v = p2.view(r.store.get(c.id));
+	assert.equal(calls, 1); assert.deepEqual(v.pages, ['Home', 'Lyons Memorial', 'Contact']); assert.equal(v.plan.designNotes.length, 3);
+	await p2.setPlan(c.id, [{ title: 'Home', slug: 'home' }, { title: 'Contact', slug: 'contact' }, { title: 'Lyons Memorial', slug: 'lyons-memorial', purpose: 'Gore Bay' }, { title: 'Manitowaning', slug: 'manitowaning' }]);
+	v = p2.view(r.store.get(c.id)); assert.deepEqual(v.pages, ['Home', 'Contact', 'Lyons Memorial', 'Manitowaning']); assert.ok(v.plan.editedAt);
+	await assert.rejects(p2.setPlan(c.id, []), /at least one page/);
+	p2.start(c.id); await p2.tick(c.id);
+	let ch = r.store.get(c.id); assert.equal(ch.run.steps.export.state, 'done'); assert.match(ch.run.steps.export.message, /Packaged 4 pages/); assert.equal(calls, 1); // the plan was already there: not read again
+	const files = unzipSync(new Uint8Array(fs.readFileSync(path.join(r.dir, 'prospects', c.id, 'export.zip'))));
+	assert.ok(Object.keys(files).some((n) => /\/pages\/004-manitowaning\.md$/.test(n)));
+	// re-planning after the package exists rebuilds it; once the build has started it is refused
+	await p2.plan(c.id); assert.equal(calls, 2); assert.match(r.store.get(c.id).run.steps.export.message, /Packaged 3 pages/);
+	await assert.rejects(p2.plan(c.id).then(() => { r.store.update(c.id, (x) => { x.run.steps.build.state = 'working'; }); return p2.plan(c.id); }), /build has started/);
+	// a run started straight away with a document reads the plan by itself
+	const d = await p2.createNew({ type: 'church', name: 'Direct' }); await p2.addDoc(d.id, 'b.txt', Buffer.from('brief'));
+	p2.start(d.id); await p2.tick(d.id); assert.deepEqual(p2.view(r.store.get(d.id)).pages, ['Home', 'Lyons Memorial', 'Contact']);
+	// and when the AI is down, the form's pages are used and the run carries on
+	r.ai = { configured: () => true, complete: async () => { throw new Error('down'); } };
+	const e = await p2.createNew({ type: 'church', name: 'Fallback', pages: ['about'] }); await p2.addDoc(e.id, 'b.txt', Buffer.from('brief'));
+	p2.start(e.id); await p2.tick(e.id); const ev = p2.view(r.store.get(e.id)); assert.equal(ev.stages[1].state, 'done'); assert.deepEqual(ev.pages, ['Home', 'About us', 'Contact']);
+	assert.match(ev.notes?.map?.((n) => n.text || n).join(' ') || JSON.stringify(r.store.get(e.id)), /Could not plan from the document/);
 });

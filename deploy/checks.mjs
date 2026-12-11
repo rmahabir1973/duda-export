@@ -419,11 +419,15 @@ export const STAGES = [
 				}),
 				fix: (ctx, ch) => fixOnSite(ctx, ch, [handCmd(ctx, ch, `user create ${(ctx.c.cfg.staffLoginUser || 'churchweb')} <email> --role=editor --user_pass=<STAFF_LOGIN_PASSWORD> --send-email=0`)], async (h) => {
 					const cfg = ctx.c.cfg, u = cfg.staffLoginUser || 'churchweb', pw = cfg.staffLoginPassword; if (!pw) return { ok: false, detail: 'Set STAFF_LOGIN_PASSWORD in Railway first.' };
-					const email = cfg.wpAdminEmail || `${u}@${cfg.previewDomain}`;
+					// Three different accounts live here: the church contact (never a login), the WordPress administrator "cwadmin" (its email is the
+					// contact's, or the house address) and this staff Editor. WordPress refuses two users with one email, so the Editor gets its own
+					// address, and a different one again if some other user on the site already has it.
 					const exists = (await wpGet(ctx, h, `user get ${shq(u)} --field=ID`)) !== null;
+					let email = cfg.staffLoginEmail || `${u}@${cfg.previewDomain}`;
+					if (!exists && (await wpGet(ctx, h, `user get ${shq(email)} --field=user_login`)) !== null) email = email.replace('@', `+${ch.slug}@`);
 					const r = await wpRun(ctx, h, exists ? `user update ${shq(u)} --role=editor --user_pass=${shq(pw)}` : `user create ${shq(u)} ${shq(email)} --role=editor --user_pass=${shq(pw)} --send-email=0 --porcelain`);
-					if (r.code) return { ok: false, detail: (r.err || r.out || '').split(pw).join('••••').trim().slice(-300) };
-					return { ok: true, detail: exists ? `Reset "${u}" to an Editor with the standard password.` : `Created the "${u}" Editor login with the standard password.` };
+					if (r.code) { const d = (r.err || r.out || '').split(pw).join('••••').trim().slice(-300); return { ok: false, detail: /already used/i.test(d) ? `WordPress already has a user with the email ${email} (not "${u}"). Set STAFF_LOGIN_EMAIL in Railway to an address nobody else on these sites uses.` : d }; }
+					return { ok: true, detail: exists ? `Reset "${u}" to an Editor with the standard password.` : `Created the "${u}" Editor login (${email}) with the standard password.` };
 				}),
 				howTo: (ch, cfg) => `In WordPress → Users → Add New: username ${cfg.staffLoginUser || 'churchweb'}, role Editor, and the standard staff password.`,
 			},

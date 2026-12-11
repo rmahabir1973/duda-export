@@ -56,7 +56,7 @@ export function configFromEnv(env = process.env) {
 		sshKey: (env.SSH_PRIVATE_KEY || '').replace(/\\n/g, '\n'), sshPassphrase: env.SSH_PASSPHRASE || '',
 		siteRoot: env.SITE_ROOT || '$HOME/domains/{host}/public_html',
 		wpCli: env.WP_CLI || 'wp',
-		staffLoginUser: clean(env.STAFF_LOGIN_USER) || 'churchweb', staffLoginPassword: String(env.STAFF_LOGIN_PASSWORD || '').trim(),
+		staffLoginUser: clean(env.STAFF_LOGIN_USER) || 'churchweb', staffLoginEmail: clean(env.STAFF_LOGIN_EMAIL) /* the staff Editor's own email; must differ from the WordPress admin's */, staffLoginPassword: String(env.STAFF_LOGIN_PASSWORD || '').trim(),
 		oxygenLicense: clean(env.OXYGEN_LICENSE_KEY || env.oxygen_license_key),
 		wpAdminPassword: String(env.WP_ADMIN_PASSWORD || '').trim(), // when set, every new site's cwadmin gets this one password instead of a per-site one
 		wpAdminEmail: clean(env.WP_ADMIN_EMAIL) || clean(env.SUPPORT_FROM) || ('support@' + (clean(env.PREVIEW_DOMAIN) || 'churchwebglobal.com')), /* preview sites without a church email get the house address as WordPress admin */ hostingerApiBase: (env.HOSTINGER_API_BASE || 'https://developers.hostinger.com').replace(/\/$/, ''), hostingerApiKey: clean(env.HOSTINGER_API_KEY),
