@@ -6,7 +6,7 @@
 	// Five main tabs. Customers and Support each have a second row for the pages that belong under them.
 	const GROUPS = [
 		{ label: 'Prospects', pages: [['/prospects', 'Prospects']] },
-		{ label: 'Customers', pages: [['/customers', 'Customers'], ['/email', 'Email setup']] },
+		{ label: 'Customers', pages: [['/customers', 'Customers'], ['/email', 'Email setup'], ['/migration', 'DUDA migration', 'acct']] },
 		{ label: 'Directory', lvl: 'acct', pages: [['/directory', 'Directory']] },
 		{ label: 'Users', lvl: 'admin', pages: [['/users', 'Users']] },
 		{ label: 'Tools', lvl: 'acct', pages: [['/convert', 'Convert to PDF']] },

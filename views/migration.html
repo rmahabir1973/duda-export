@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DUDA migration · ChurchWeb Portal</title><meta name="robots" content="noindex,nofollow"><link rel="stylesheet" href="/assets/style.css"></head>
+<body><header id="topbar"></header><script src="/assets/nav.js"></script>
+<main class="wide"><section class="card"><h2>DUDA migration</h2><p class="hint">Every DUDA site that is or was published, soonest renewal first. The status comes straight from DUDA and refreshes by itself every few hours: published, unpublished or deleted. The renewal date is an estimate, the anniversary of the site's first publish. Tick a site once it is live on WordPress; it stays on the list until it is unpublished in DUDA, because a published site is still billed.</p>
+<div id="banner"></div>
+<div class="statgrid" id="stats"></div>
+<div class="btns"><button class="sm" id="sync" type="button">Sync from DUDA now</button><span class="hint" id="msg"></span></div>
+<div class="filterbar"><input id="q" type="search" placeholder="Search a domain, site ID or note"><select id="view"><option value="todo">Still to migrate</option><option value="paying">Migrated, still published in DUDA</option><option value="published">Published in DUDA</option><option value="migrated">Migrated</option><option value="unpublished">Unpublished in DUDA</option><option value="deleted">Deleted from DUDA</option><option value="all">Everything</option></select></div>
+<div class="tablewrap"><table class="dirtable" style="min-width:0"><thead><tr><th>On WordPress</th><th>Site</th><th>DUDA status</th><th>Est. renewal</th><th>Published</th><th>WordPress hosting</th><th>Note</th></tr></thead><tbody id="rows"></tbody></table></div>
+<div class="pager"><button class="sm" id="prev">← Previous</button><span id="page"></span><button class="sm" id="next">Next →</button></div><p class="err" id="err"></p>
+</section></main>
+<script src="/assets/migration.js"></script></body></html>

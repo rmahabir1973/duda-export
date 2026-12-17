@@ -236,3 +236,6 @@ button[disabled]{opacity:.5;cursor:not-allowed}
 .w-plan-pages { width: 100%; border-collapse: collapse; margin: 8px 0; } .w-plan-pages th { text-align: left; font-size: 12px; color: var(--muted); padding: 4px 6px; } .w-plan-pages td { padding: 4px 6px; vertical-align: top; border-top: 1px solid #eceff2; }
 .w-plan-pages input[type=text] { width: 100%; padding: 6px 8px; border: 1px solid #cfd4da; border-radius: 6px; font: inherit; } .w-ord { width: 52px; padding: 6px; border: 1px solid #cfd4da; border-radius: 6px; font: inherit; }
 .w-plan-pages small { display: block; color: #4a5260; margin-top: 3px; font-size: 12px; } .w-plan-pages small.muted { color: var(--muted); }
+
+/* DUDA migration list */
+.pill.st-pub { background: #e3f4e8; color: #17692e; } .pill.st-unpub { background: #fdf3d7; color: #7a5a00; } .pill.st-del { background: #f6dede; color: #8a1f1f; } tr.mig-done .nm a { color: #6b7280; }

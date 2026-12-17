@@ -28,6 +28,8 @@ import { makeWhmcsClient, createWhmcs, SUPPORT_ACTIONS } from './portal/whmcs.mj
 import { whmcsRouter } from './portal/whmcsRoutes.mjs';
 import { createRegistrar } from './portal/registrar.mjs';
 import { registrarRouter } from './portal/registrarRoutes.mjs';
+import { createMigration } from './portal/migration.mjs';
+import { migrationRouter } from './portal/migrationRoutes.mjs';
 import { createSupportContext } from './portal/supportContext.mjs';
 import { createConverter } from './portal/convert.mjs';
 import { convertRouter, siteConvertRouter } from './portal/convertRoutes.mjs';
@@ -411,6 +413,13 @@ if (hosted && portal && portalDb) {
 	const ah = Number(env.DOMAIN_ALERT_HOURS ?? 24);
 	if (ah > 0 && deployClients.ascio.available()) { const run = () => registrar.checkAlerts().then((r) => r.found && console.log('registrar alerts:', `${r.found} domain(s) entering a renewal window${r.sent ? ', email sent' : ''}`)).catch((e) => console.error('registrar alerts:', e.message)); setTimeout(run, 8 * 60000).unref(); setInterval(run, ah * 3600 * 1000).unref(); }
 }
+// DUDA migration list: which DUDA sites are still published (and so still billed), read from DUDA on its own client so it never waits on the Domains sync
+if (portal && portalDb) {
+	const migration = createMigration({ db: portalDb, duda: makeDudaMcp({ token: (env.DUDA_MCP_TOKEN || '').trim() }), ownDomains: (env.OWN_DOMAINS || 'churchwebglobal.com,churchwebsupport.com').split(',').map((x) => x.trim()).filter(Boolean), previewDomain: deployClients.cfg.previewDomain });
+	app.use('/api/migration', migrationRouter({ need, migration, audit: portal.audit }));
+	const mh = Number(env.DUDA_SITES_SYNC_HOURS ?? 6);
+	if (mh > 0 && migration.available()) { const run = () => migration.sync().then((r) => console.log('duda sites sync:', `${r.total} sites, ${r.published} published${r.changed.length ? ', ' + r.changed.length + ' changed status' : ''}`)).catch((e) => console.error('duda sites sync:', e.message)); setTimeout(run, 3 * 60000).unref(); setInterval(run, mh * 3600 * 1000).unref(); }
+}
 let analytics = null;
 if (portal && portalDb) {
 	const ga4 = makeGa4({ propertyId: (env.GOOGLE_ANALYTICS_PROPERTY_ID || '').trim(), email: (env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '').trim(), key: env.GOOGLE_SERVICE_ACCOUNT_KEY || '' });
@@ -440,6 +449,7 @@ app.get('/directory', page('directory.html', { dbOnly: true }));
 app.get('/activity', page('activity.html', { dbOnly: true }));
 app.get('/domains', page('domains.html', { dbOnly: true }));
 app.get('/registrar', page('registrar.html', { dbOnly: true }));
+app.get('/migration', page('migration.html', { dbOnly: true }));
 app.get('/convert', page('convert.html', { dbOnly: true }));
 app.get('/whmcs', page('whmcs.html', { dbOnly: true }));
 app.get('/support', page('support.html', { dbOnly: true }));

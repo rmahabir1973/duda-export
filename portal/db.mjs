@@ -175,6 +175,17 @@ const MIGRATIONS = [
 	[9, `
 	alter table support_tickets add column if not exists department text not null default '';
 	`],
+	[10, `
+	create table if not exists duda_sites (
+		site_name text primary key, domain text not null default '', default_domain text not null default '',
+		status text not null default '', status_since timestamptz not null default now(),
+		first_published timestamptz, last_published timestamptz, created timestamptz,
+		store_status text not null default '', editor text not null default '',
+		migrated boolean not null default false, migrated_by text not null default '', migrated_at timestamptz, note text not null default '',
+		first_seen timestamptz not null default now(), last_seen timestamptz not null default now()
+	);
+	create index if not exists duda_sites_domain on duda_sites(domain);
+	`],
 ];
 
 /** Applies any migration not yet applied. Safe to run on every start. */
